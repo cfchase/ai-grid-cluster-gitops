@@ -37,12 +37,43 @@ check_no_other_cert_manager() {
     done <<<"$csvs"
   fi
   if [ -n "$other" ]; then
-    echo "ERROR: this hub already runs cert-manager (${other}). The dedicated-hub profile installs its own, and OLM fails both. Use a hub without the cert-manager Operator, or uninstall it first and delete what the uninstall leaves, including the OperatorGroup. Nothing was changed." >&2
+    echo "ERROR: this hub already runs cert-manager (${other}). The dedicated-hub root installs its own, and OLM fails both. To keep the hub's cert-manager, delete the line '- path: apps/cert-manager/application.yaml' from bootstrap/dedicated-hub/applicationset.yaml in your fork, commit and push, and run this again. Nothing was changed." >&2
+    return 1
+  fi
+}
+# A fork whose dedicated-hub root leaves out apps/cert-manager uses the hub's own cert-manager,
+# such as the platform's, which can also issue the cluster's ingress and API certificates.
+# grid-bootstrap still needs one, and OLM still needs exactly one OperatorGroup in its namespace.
+check_platform_cert_manager() {
+  local crd ogs og label tracking names="" count=0 library="" hint
+  if ! crd=$(oc get customresourcedefinitions.apiextensions.k8s.io certificates.cert-manager.io --ignore-not-found -o name) ||
+    ! ogs=$(oc get operatorgroups.operators.coreos.com -n cert-manager-operator \
+      -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{.metadata.labels.app\.kubernetes\.io/instance}{"|"}{.metadata.annotations.argocd\.argoproj\.io/tracking-id}{"\n"}{end}'); then
+    echo "ERROR: can't read the cert-manager CRD and OperatorGroups (oc's error is above). Log in as cluster-admin and run it again; nothing was changed." >&2
+    return 1
+  fi
+  if [ -z "$crd" ]; then
+    echo "ERROR: bootstrap/dedicated-hub/applicationset.yaml doesn't install cert-manager, and this hub has no cert-manager (no certificates.cert-manager.io CRD). Restore its apps/cert-manager/application.yaml line, or install the cert-manager Operator. Nothing was changed." >&2
+    return 1
+  fi
+  while IFS='|' read -r og label tracking; do
+    [ -n "$og" ] || continue
+    count=$((count + 1)); names="${names:+${names}, }cert-manager-operator/${og}"
+    if [ "$label" = cert-manager ] || [ "${tracking%%:*}" = cert-manager ]; then library="cert-manager-operator/${og}"; fi
+  done <<<"$ogs"
+  if [ "$count" -gt 1 ]; then
+    hint=""
+    [ -z "$library" ] || hint=" Delete OperatorGroup ${library}, which this repository's cert-manager Application created, and run this again."
+    echo "ERROR: cert-manager-operator has ${count} OperatorGroups (${names}); OLM needs exactly one.${hint} Nothing was changed." >&2
     return 1
   fi
 }
 if [ "$profile" = dedicated-hub ]; then
-  check_no_other_cert_manager
+  if grep -qE '^[[:space:]]*- path: apps/cert-manager/application\.yaml[[:space:]]*$' bootstrap/dedicated-hub/applicationset.yaml; then
+    check_no_other_cert_manager
+  else
+    check_platform_cert_manager
+  fi
 fi
 
 oc apply -f bootstrap/namespace.yaml
