@@ -26,7 +26,6 @@ spec:
           - path: apps/acm-models/application.yaml
           - path: apps/ai-grid-policies/application.yaml
           - path: apps/ai-grid-spokes/application.yaml
-          - path: apps/cert-manager/application.yaml
           - path: apps/console/application.yaml
           - path: apps/gitops-config/application.yaml
           - path: apps/grid-bootstrap/application.yaml
